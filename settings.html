@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>요약 설정</title>
+<style>
+  body {
+    margin: 0;
+    padding: 12px;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    font-size: 16px;
+    background: var(--tg-theme-bg-color, #ffffff);
+    color: var(--tg-theme-text-color, #000000);
+  }
+  h2 {
+    font-size: 15px;
+    margin: 18px 4px 6px;
+    color: var(--tg-theme-hint-color, #707579);
+  }
+  .box {
+    background: var(--tg-theme-secondary-bg-color, #f1f1f1);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+  }
+  .row:last-child { border-bottom: 0; }
+  .row span { flex: 1; overflow-wrap: anywhere; }
+  input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
+  .empty {
+    min-height: 44px;
+    line-height: 44px;
+    padding: 0 12px;
+    color: var(--tg-theme-hint-color, #707579);
+  }
+  .add { display: flex; gap: 8px; margin-top: 8px; }
+  .add input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 16px;
+    color: inherit;
+    background: var(--tg-theme-secondary-bg-color, #f1f1f1);
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    border-radius: 10px;
+  }
+  .add button, .del {
+    min-height: 44px;
+    border: 0;
+    border-radius: 10px;
+    font-size: 16px;
+  }
+  .add button {
+    padding: 0 16px;
+    background: var(--tg-theme-button-color, #2481cc);
+    color: var(--tg-theme-button-text-color, #ffffff);
+  }
+  .del {
+    min-width: 44px;
+    background: none;
+    color: var(--tg-theme-hint-color, #707579);
+  }
+</style>
+</head>
+<body>
+<h2>📁 폴더</h2>
+<div id="folders" class="box"></div>
+<h2>💬 개별 방</h2>
+<div id="chats" class="box"></div>
+<div class="add">
+  <input id="new" type="text" placeholder="@username 또는 숫자 id" autocomplete="off" autocapitalize="off">
+  <button id="add" type="button">추가</button>
+</div>
+<script>window.RAW_HASH = location.hash;  // read before telegram-web-app.js can touch the hash</script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+  const tg = window.Telegram.WebApp;
+  const MAX_BYTES = 4096;
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    Object.assign(node, props);
+    node.append(...children);
+    return node;
+  }
+
+  function decodePayload() {
+    try {
+      let b64 = (new URLSearchParams(window.RAW_HASH.slice(1)).get("d") || "").replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      return JSON.parse(new TextDecoder().decode(bytes));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function renderFolders(folders, onFolders) {
+    const box = $("folders");
+    box.replaceChildren();
+    if (!folders.length) {
+      box.append(el("div", { className: "empty", textContent: "텔레그램에 만든 폴더가 없어요" }));
+      return;
+    }
+    for (const name of folders) {
+      const cb = el("input", { type: "checkbox", checked: onFolders.has(name) });
+      cb.onchange = () => (cb.checked ? onFolders.add(name) : onFolders.delete(name));
+      box.append(el("label", { className: "row" }, cb, el("span", { textContent: name })));
+    }
+  }
+
+  function renderChats(chats, removeChat) {
+    const box = $("chats");
+    box.replaceChildren();
+    if (!chats.length) {
+      box.append(el("div", { className: "empty", textContent: "추가한 방이 없어요" }));
+      return;
+    }
+    for (const c of chats) {
+      const del = el("button", { className: "del", type: "button", textContent: "✖" });
+      del.onclick = () => removeChat(c.key);
+      box.append(el("div", { className: "row" }, el("span", { textContent: `${c.title} (${c.key})` }), del));
+    }
+  }
+
+  function start() {
+    tg.ready();
+    tg.expand();
+    const data = decodePayload();
+    if (!data || !Array.isArray(data.f) || !Array.isArray(data.c)) {
+      document.body.replaceChildren(el("div", { className: "empty", textContent: "봇에서 /settings로 다시 열어 주세요" }));
+      return;
+    }
+
+    const folders = data.f.map(([name]) => String(name));
+    const onFolders = new Set(data.f.filter(([, on]) => on).map(([name]) => String(name)));
+    let chats = data.c.map(([key, title]) => ({ key: String(key), title: String(title) }));
+
+    const redrawChats = () => renderChats(chats, removeChat);
+    function removeChat(key) {
+      chats = chats.filter((c) => c.key !== key);
+      redrawChats();
+    }
+    function addChat() {
+      const input = $("new");
+      const key = input.value.trim();
+      if (!key || chats.some((c) => c.key === key)) return;
+      chats = [...chats, { key, title: "새로 추가" }];
+      input.value = "";
+      redrawChats();
+    }
+
+    renderFolders(folders, onFolders);
+    redrawChats();
+    $("add").onclick = addChat;
+    $("new").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") addChat();
+    });
+
+    tg.MainButton.setText("저장").show().onClick(() => {
+      const payload = JSON.stringify({
+        folders: folders.filter((name) => onFolders.has(name)),
+        chats: chats.map((c) => c.key),
+      });
+      if (new TextEncoder().encode(payload).length > MAX_BYTES) {
+        tg.showAlert("항목이 너무 많아요");
+      } else {
+        tg.sendData(payload);
+      }
+    });
+  }
+
+  start();
+</script>
+</body>
+</html>
